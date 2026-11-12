@@ -55,6 +55,10 @@ There are other commands available:
 Environment variables:
 - FIAB_ROOT -- the installation directory, default ~/.fiab
 - FIAB_PY_VERSION -- the python version to use
+- FIAB_PYTHON -- existing Python executable to use without downloading Python
+- FIAB_SYSTEM_SITE_PACKAGES -- inherit the interpreter's packages (true/false, default false)
+- FIAB_UPDATE_LAUNCHER -- replace this launcher during release changes (true/false, default true)
+- FIAB_ENV_SETUP -- executable run in the active venv after environment preparation
 - FIAB_PIP_EXTRA -- extra arguments for installing the forecast-in-a-box wheel
 - UV_PATH -- path to the uv binary to use
 EOF
@@ -126,6 +130,11 @@ maybeInstallUv() {
 }
 
 maybeInstallPython() {
+	if [ -n "${FIAB_PYTHON:-}" ] ; then
+        UV_PY=$("$FIAB_PYTHON" -c 'import sys; print(sys.executable)')
+        export UV_PY
+        return
+    fi
 	# checks whether FIAB_PY_VERSION is present on the system, uv-installs if not, exports UV_PY to hold the interpreter name
     # NOTE we dont need the full binary path, and extracting it from `uv python list` is not portable
     MAYBE_PYTHON="$(uv python list | grep "python${FIAB_PY_VERSION}" || :)"
@@ -152,10 +161,16 @@ getMostRecentRelease() {
     local releaseJson
     local mostRecent
     if ! releaseJson=$(curl -fsS "https://api.github.com/repos/${GITHUB_REPO}/releases/latest") ; then
-        >&2 echo "failed to get most recent fiab release from github, crashing!"
-        exit 1
+        >&2 echo "GitHub API unavailable, resolving the latest release through its web redirect"
+        local releaseUrl
+        if ! releaseUrl=$(curl -fLsS -o /dev/null -w '%{url_effective}' "https://github.com/${GITHUB_REPO}/releases/latest") ; then
+            >&2 echo "failed to get most recent fiab release from github, crashing!"
+            exit 1
+        fi
+        mostRecent=${releaseUrl##*/}
+    else
+        mostRecent=$(echo "$releaseJson" | grep '"tag_name"' | head -n 1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')
     fi
-    mostRecent=$(echo "$releaseJson" | grep '"tag_name"' | head -n 1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')
     if ! isReleaseTag "$mostRecent" ; then
         >&2 echo "most recent fiab release '$mostRecent' does not look like a release tag, crashing!"
         exit 1
@@ -171,8 +186,11 @@ checkReleaseValid() {
         exit 1
     fi
     if ! curl -fsS -o /dev/null "https://api.github.com/repos/${GITHUB_REPO}/releases/tags/${release}" ; then
-        >&2 echo "'$release' is not a release of ${GITHUB_REPO} on github (or github is unreachable)"
-        exit 1
+        >&2 echo "GitHub API unavailable, checking the release web page"
+        if ! curl -fLsS -o /dev/null "https://github.com/${GITHUB_REPO}/releases/tag/${release}" ; then
+            >&2 echo "'$release' is not a release of ${GITHUB_REPO} on github (or github is unreachable)"
+            exit 1
+        fi
     fi
 }
 
@@ -273,7 +291,16 @@ maybeCreateVenv() {
             updateVenv
         fi
 	else
-		uv venv -p "$UV_PY" --python-preference only-managed "$VENV"
+        local venvArgs=()
+        if [ -n "${FIAB_PYTHON:-}" ] ; then
+            venvArgs+=(--python-preference only-system)
+        else
+            venvArgs+=(--python-preference only-managed)
+        fi
+        if [ "${FIAB_SYSTEM_SITE_PACKAGES:-false}" == true ] ; then
+            venvArgs+=(--system-site-packages)
+        fi
+		uv venv -p "$UV_PY" "${venvArgs[@]}" "$VENV"
 		# shellcheck disable=SC1091
 		source "${VENV}/bin/activate"
         updateVenv
@@ -300,10 +327,17 @@ ensureEnv() {
     maybeDownloadLock "$selectedRelease"
     maybeGetDefaultConfig "$selectedRelease"
     maybeCreateVenv
+    if [ -n "${FIAB_ENV_SETUP:-}" ] ; then
+        "$FIAB_ENV_SETUP"
+    fi
     maybePruneUvCache
 }
 
 replaceLauncher() {
+    if [ "${FIAB_UPDATE_LAUNCHER:-true}" == false ] ; then
+        >&2 echo "Keeping the supplied launcher (FIAB_UPDATE_LAUNCHER=false)"
+        return
+    fi
     # replaces this script with the one of the given release. Does not mark the release
     selectedRelease=$1
     >&2 echo "Will download launcher for release $selectedRelease"
@@ -332,10 +366,17 @@ replaceLauncher() {
 
 ensureRegularRun() {
     ensureTools
-    checkFirstRun
+    local environmentWasReady=false
+    if [ -f "${VENV}.timestamp" ] ; then
+        environmentWasReady=true
+    fi
     selectedRelease=$(selectRelease) || exit 1
     >&2 echo "Selected release is $selectedRelease"
     ensureEnv "$selectedRelease"
+    if [ "$environmentWasReady" == false ] ; then
+        rm -f "$FIAB_FIRSTRUN_MARKER"
+    fi
+    checkFirstRun
 }
 
 determineUpgradeScope() {

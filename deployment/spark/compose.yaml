@@ -1,0 +1,28 @@
+name: fiab-spark-installer
+
+services:
+  fiab:
+    build:
+      context: ../..
+      dockerfile: deployment/spark/Dockerfile
+      args:
+        NVIDIA_IMAGE: ${NVIDIA_IMAGE:-nvcr.io/nvidia/pytorch:26.05-py3}
+    gpus: all
+    shm_size: "8gb"
+    environment:
+      - FIAB_SPARK_CATALOG_URL
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ${HOME}/.fiab-spark-installer:/var/lib/fiab
+      - fiab-cache:/root/.cache
+      - type: bind
+        source: ${HOME}/.ecmwfapirc
+        target: /root/.ecmwfapirc
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 60s
+
+volumes:
+  fiab-cache:

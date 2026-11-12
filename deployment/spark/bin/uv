@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+
+if [ "${1:-}" == venv ]; then
+    shift
+    for argument in "$@"; do
+        if [ "$argument" == --system-site-packages ]; then
+            exec "${FIAB_REAL_UV:?}" venv "$@"
+        fi
+    done
+    exec "${FIAB_REAL_UV:?}" venv --system-site-packages "$@"
+fi
+if [ "${1:-}" == pip ] && [ "${2:-}" == install ]; then
+    case "${VIRTUAL_ENV:-} $*" in
+        *cascade_worker_venv_*|*pylock.toml*)
+            shift 2
+            exec "${FIAB_PYTHON:?}" "${FIAB_SPARK_HOME:?}/worker_install.py" "$@"
+            ;;
+    esac
+fi
+exec "${FIAB_REAL_UV:?}" "$@"

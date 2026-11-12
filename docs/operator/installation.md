@@ -58,6 +58,9 @@ Neither launches Forecast-in-a-Box -- run the launcher again (or restart the ser
 Consult the docker examples:
 1. [slim](../../deployment/v2) -- just "run fiab.sh warmup in a Dockerfile" which is sufficient for a demonstration,
 2. [ewc](../../deployment/ewc) -- a more involved setup, though may be a bit out of date.
+3. [DGX Spark](../../deployment/spark/README.md) -- an NVIDIA PyTorch container with a
+   `fiab-spark.sh` launcher that installs released FIAB wheels and preserves the
+   image's Torch and Flash Attention packages for model workers.
 
 For a smooth and performant execution of bigger models, a GPU is recommended.
 The `slim` image does _not_ come with CUDA pre-installed, however, cooperates well with [NVIDIA Container Toolkit](https://github.com/NVIDIA/nvidia-container-toolkit).
